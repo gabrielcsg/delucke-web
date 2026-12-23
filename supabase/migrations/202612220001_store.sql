@@ -40,7 +40,8 @@ create table public.order_items (
   position integer not null check (position >= 0),
   quantity integer not null check (quantity between 1 and 99),
   unit_price_cents integer not null check (unit_price_cents >= 0),
-  personalization text not null default ''
+  personalization text not null default '',
+  unique (order_id, position)
 );
 
 alter table public.categories enable row level security;
@@ -61,18 +62,56 @@ declare
   v_order public.orders%rowtype;
   v_product public.products%rowtype;
   v_item jsonb;
+  v_items jsonb := '[]'::jsonb;
+  v_product_id uuid;
   v_quantity integer;
+  v_expected_price integer;
   v_personalization text;
   v_total bigint := 0;
   v_position integer := 0;
   v_result jsonb;
 begin
-  if p_idempotency_key is null or length(trim(p_name)) not between 2 and 100
-    or p_phone !~ '^[0-9 ()+-]+$' or length(regexp_replace(p_phone, '[^0-9]', '', 'g')) not between 10 and 15
-    or length(p_notes) > 1000 or jsonb_typeof(p_items) <> 'array'
-    or jsonb_array_length(p_items) not between 1 and 50 then
+  if p_idempotency_key is null or p_name is null or p_phone is null
+    or p_notes is null or p_items is null then
     raise exception 'Dados do pedido inválidos.' using errcode = 'P0001';
   end if;
+
+  if length(trim(p_name)) not between 2 and 100
+    or p_phone !~ '^[0-9 ()+-]+$' or length(regexp_replace(p_phone, '[^0-9]', '', 'g')) not between 10 and 15
+    or length(p_notes) > 1000 then
+    raise exception 'Dados do pedido inválidos.' using errcode = 'P0001';
+  end if;
+  if jsonb_typeof(p_items) is distinct from 'array' then
+    raise exception 'Dados do pedido inválidos.' using errcode = 'P0001';
+  end if;
+  if jsonb_array_length(p_items) not between 1 and 50 then
+    raise exception 'Dados do pedido inválidos.' using errcode = 'P0001';
+  end if;
+
+  for v_item in select value from jsonb_array_elements(p_items) loop
+    if jsonb_typeof(v_item) is distinct from 'object'
+      or jsonb_typeof(v_item->'product_id') is distinct from 'string'
+      or jsonb_typeof(v_item->'quantity') is distinct from 'number'
+      or jsonb_typeof(v_item->'expected_unit_price_cents') is distinct from 'number'
+      or jsonb_typeof(v_item->'personalization') is distinct from 'string' then
+      raise exception 'Item do pedido inválido.' using errcode = 'P0001';
+    end if;
+    if (v_item->>'product_id') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+      or (v_item->>'quantity') !~ '^[1-9][0-9]?$'
+      or (v_item->>'expected_unit_price_cents') !~ '^(0|[1-9][0-9]{0,9})$'
+      or length(v_item->>'personalization') > 200 then
+      raise exception 'Item do pedido inválido.' using errcode = 'P0001';
+    end if;
+    if (v_item->>'expected_unit_price_cents')::bigint > 2147483647 then
+      raise exception 'Item do pedido inválido.' using errcode = 'P0001';
+    end if;
+    v_items := v_items || jsonb_build_array(jsonb_build_object(
+      'product_id', (v_item->>'product_id')::uuid,
+      'quantity', (v_item->>'quantity')::integer,
+      'personalization', trim(v_item->>'personalization'),
+      'expected_unit_price_cents', (v_item->>'expected_unit_price_cents')::integer
+    ));
+  end loop;
 
   insert into public.orders (idempotency_key, customer_name, customer_phone, notes)
   values (p_idempotency_key, trim(p_name), trim(p_phone), trim(p_notes))
@@ -80,23 +119,23 @@ begin
 
   if v_order.id is null then
     select * into v_order from public.orders where idempotency_key = p_idempotency_key;
-    if v_order.customer_name <> trim(p_name) or v_order.customer_phone <> trim(p_phone) or v_order.notes <> trim(p_notes)
+    if v_order.customer_name is distinct from trim(p_name)
+      or v_order.customer_phone is distinct from trim(p_phone)
+      or v_order.notes is distinct from trim(p_notes)
       or (select jsonb_agg(jsonb_build_object('product_id', product_id, 'quantity', quantity, 'personalization', personalization, 'expected_unit_price_cents', unit_price_cents) order by position)
           from public.order_items where order_id = v_order.id)
-         is distinct from (select jsonb_agg(jsonb_build_object('product_id', (value->>'product_id')::uuid, 'quantity', (value->>'quantity')::integer, 'personalization', trim(value->>'personalization'), 'expected_unit_price_cents', (value->>'expected_unit_price_cents')::integer) order by ord)
-                           from jsonb_array_elements(p_items) with ordinality as i(value, ord)) then
+         is distinct from v_items then
       raise exception 'Este identificador já foi usado para outro pedido.' using errcode = 'P0001';
     end if;
   else
-    for v_item in select * from jsonb_array_elements(p_items) loop
+    for v_item in select value from jsonb_array_elements(v_items) loop
+      v_product_id := (v_item->>'product_id')::uuid;
       v_quantity := (v_item->>'quantity')::integer;
-      v_personalization := trim(v_item->>'personalization');
-      if v_quantity not between 1 and 99 or v_personalization is null or length(v_personalization) > 200 then
-        raise exception 'Item do pedido inválido.' using errcode = 'P0001';
-      end if;
-      select * into v_product from public.products where id = (v_item->>'product_id')::uuid and active for share;
+      v_expected_price := (v_item->>'expected_unit_price_cents')::integer;
+      v_personalization := v_item->>'personalization';
+      select * into v_product from public.products where id = v_product_id and active for share;
       if not found then raise exception 'Um produto não está mais disponível. Atualize seu carrinho.' using errcode = 'P0001'; end if;
-      if v_product.price_cents <> (v_item->>'expected_unit_price_cents')::integer then
+      if v_product.price_cents <> v_expected_price then
         raise exception 'O preço de % mudou. Remova o item e adicione novamente para conferir o valor atual.', v_product.name using errcode = 'P0001';
       end if;
       if (v_product.personalization_label is null and v_personalization <> '')

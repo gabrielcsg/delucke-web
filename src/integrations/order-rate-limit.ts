@@ -1,8 +1,8 @@
 import "server-only";
 import { createHmac } from "node:crypto";
-import { isIP } from "node:net";
 import { RateLimitUnavailableError } from "@/domain/order-handler";
 import type { RateLimitDecision } from "@/domain/order-handler";
+import { getClientIp } from "./client-ip";
 
 const WINDOW_SECONDS = 15 * 60;
 const MAX_REQUESTS = 5;
@@ -13,17 +13,14 @@ const INCREMENT_SCRIPT = [
   "return {count, redis.call('TTL', KEYS[1])}",
 ].join("\n");
 
-function getClientIp(request: Request): string {
-  const address = request.headers.get("x-real-ip")?.trim();
-  if (address && isIP(address)) return address.toLowerCase();
-  if (process.env.NODE_ENV !== "production") return "local-development";
-  throw new RateLimitUnavailableError();
-}
-
 export async function checkOrderRateLimit(request: Request): Promise<RateLimitDecision> {
   const endpoint = process.env.UPSTASH_REDIS_REST_URL;
   const token = process.env.UPSTASH_REDIS_REST_TOKEN;
-  if (!endpoint || !token) throw new RateLimitUnavailableError();
+  const secret = process.env.ORDER_RATE_LIMIT_HMAC_SECRET;
+  const clientIp = getClientIp(request, process.env.ORDER_CLIENT_IP_STRATEGY, process.env.VERCEL, process.env.NODE_ENV);
+  if (!endpoint || !token || !secret || !/^[0-9a-f]{64}$/i.test(secret) || secret === token || !clientIp) {
+    throw new RateLimitUnavailableError();
+  }
 
   let url: URL;
   try {
@@ -39,8 +36,7 @@ export async function checkOrderRateLimit(request: Request): Promise<RateLimitDe
   const nowSeconds = Math.floor(Date.now() / 1000);
   const bucket = Math.floor(nowSeconds / WINDOW_SECONDS);
   const expiresIn = WINDOW_SECONDS - (nowSeconds % WINDOW_SECONDS) + 1;
-  const clientIp = getClientIp(request);
-  const ipHash = createHmac("sha256", token).update(clientIp).digest("hex");
+  const ipHash = createHmac("sha256", Buffer.from(secret, "hex")).update(clientIp).digest("hex");
   const key = `lucke:order:${ipHash}:${bucket}`;
 
   let response: Response;
