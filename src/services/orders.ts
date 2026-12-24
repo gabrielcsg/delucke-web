@@ -1,7 +1,7 @@
 import "server-only";
 import { supabase } from "@/integrations/supabase";
 import type { OrderInput, OrderResult } from "@/types/store";
-import { classifyOrderDatabaseError, OrderPersistenceError } from "@/domain/checkout";
+import { classifyOrderDatabaseError, isOrderResult, OrderPersistenceError } from "@/domain/checkout";
 
 export async function createOrder(input: OrderInput): Promise<OrderResult> {
   const { data, error } = await supabase("service").rpc("create_order", {
@@ -14,6 +14,11 @@ export async function createOrder(input: OrderInput): Promise<OrderResult> {
       quantity: item.quantity,
       personalization: item.personalization,
       expected_unit_price_cents: item.expectedUnitPriceCents,
+      ...(input.schemaVersion === 2 ? {
+        configuration_version: 2,
+        art_id: item.artId,
+        selected_options: item.selectedOptions?.map((option) => ({ product_option_id: option.productOptionId })),
+      } : {}),
     })),
   });
   if (error) {
@@ -23,5 +28,9 @@ export async function createOrder(input: OrderInput): Promise<OrderResult> {
     }
     throw classified;
   }
-  return data as OrderResult;
+  if (!isOrderResult(data) || (input.schemaVersion === 2 && data.items.some((item) => !item.configuration_snapshot))) {
+    console.error("Supabase create_order returned an invalid order.");
+    throw new OrderPersistenceError();
+  }
+  return data;
 }

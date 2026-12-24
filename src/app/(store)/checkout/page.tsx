@@ -5,11 +5,13 @@ import type { FormEvent } from "react";
 import { useCart } from "@/components/cart-provider";
 import { Button, ButtonLink, InputField } from "@/components/ui";
 import { formatMoney } from "@/domain/checkout";
-import type { OrderResult } from "@/types/store";
+import { ConfigurationSummary } from "@/components/product-summary";
+import { checkoutPayload, isConfirmation, parseCheckoutSession, prepareCheckoutSession, sessionOrder } from "@/domain/checkout-session";
+import type { CheckoutSession, Confirmation } from "@/domain/checkout-session";
+import { isRecord } from "@/domain/catalog";
+import type { OrderInput } from "@/types/store";
 
 const SESSION_KEY = "lucke-checkout-v1";
-type Confirmation = { order: OrderResult; whatsappUrl: string };
-type CheckoutSession = { fingerprint: string; key: string; confirmation?: Confirmation };
 
 export default function CheckoutPage() {
   const { items, ready, error: cartError, clear } = useCart();
@@ -26,8 +28,12 @@ export default function CheckoutPage() {
     try {
       const saved = sessionStorage.getItem(SESSION_KEY);
       if (saved) {
-        const session = JSON.parse(saved) as CheckoutSession;
+        const session = parseCheckoutSession(JSON.parse(saved));
         if (session.confirmation) setConfirmation(session.confirmation);
+        const input = sessionOrder(session);
+        setName(input.name);
+        setPhone(input.phone);
+        setNotes(input.notes);
       }
     } catch (cause) {
       console.error("Erro ao recuperar confirmação:", cause);
@@ -40,20 +46,17 @@ export default function CheckoutPage() {
     event.preventDefault();
     if (pending.current) return;
     setError("");
-    const payload = {
-      name, phone, notes,
-      items: items.map((item) => ({ productId: item.productId, quantity: item.quantity, personalization: item.personalization, expectedUnitPriceCents: item.priceCents })),
-    };
-    const fingerprint = JSON.stringify(payload);
+    const payload = checkoutPayload(items, name, phone, notes);
     let session: CheckoutSession;
+    let input: OrderInput;
     try {
       const saved = sessionStorage.getItem(SESSION_KEY);
-      const previous = saved ? JSON.parse(saved) as CheckoutSession : null;
-      session = previous?.fingerprint === fingerprint ? previous : { fingerprint, key: crypto.randomUUID() };
+      const previous = saved ? parseCheckoutSession(JSON.parse(saved)) : null;
+      ({ session, input } = prepareCheckoutSession(payload, previous, () => crypto.randomUUID()));
       sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
     } catch (cause) {
       console.error("Erro ao preparar pedido:", cause);
-      setError("Não foi possível preparar o pedido nesta aba. Permita o armazenamento do navegador e tente novamente.");
+      setError(cause instanceof Error ? `Não foi possível preparar o pedido: ${cause.message}` : "Não foi possível preparar o pedido nesta aba.");
       return;
     }
     pending.current = true;
@@ -62,14 +65,14 @@ export default function CheckoutPage() {
       const response = await fetch("/api/pedidos", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...payload, idempotencyKey: session.key }),
+        body: JSON.stringify(input),
       });
       const data: unknown = await response.json();
-      if (!data || typeof data !== "object") throw new Error("Resposta inválida do servidor. Tente novamente sem alterar os dados.");
-      const result = data as Record<string, unknown>;
+      if (!isRecord(data)) throw new Error("Resposta inválida do servidor. Tente novamente sem alterar os dados.");
+      const result = data;
       if (!response.ok) throw new Error(typeof result.error === "string" ? result.error : "Não foi possível registrar o pedido.");
-      if (!result.order || typeof result.order !== "object" || typeof result.whatsappUrl !== "string" || !result.whatsappUrl.startsWith("https://wa.me/")) throw new Error("Resposta inválida do servidor. Tente novamente sem alterar os dados.");
-      const completed = { order: result.order as OrderResult, whatsappUrl: result.whatsappUrl };
+      if (!isConfirmation(result)) throw new Error("Resposta inválida do servidor. Tente novamente sem alterar os dados.");
+      const completed = { order: result.order, whatsappUrl: result.whatsappUrl };
       try {
         sessionStorage.setItem(SESSION_KEY, JSON.stringify({ ...session, confirmation: completed }));
       } catch (cause) {
@@ -106,6 +109,12 @@ export default function CheckoutPage() {
       <div className="showcase-card mt-6">
         <p>Pedido: <strong>{confirmation.order.id}</strong></p>
         <p>Subtotal confirmado: <strong>{formatMoney(confirmation.order.total_cents)}</strong></p>
+        <ul className="grid gap-4 mt-5">{confirmation.order.items.map((item, index) => <li key={index}>
+          <strong>{item.quantity} × {item.name}</strong>
+          {item.personalization && <p>Personalização: {item.personalization}</p>}
+          <ConfigurationSummary configuration={item.configuration_snapshot} />
+          <p>{formatMoney(item.quantity * item.unit_price_cents)}</p>
+        </li>)}</ul>
         {error && <p role="alert" className="text-error">{error}</p>}
         <div className="flex flex-wrap gap-3 mt-5">
           <ButtonLink href={confirmation.whatsappUrl} target="_blank" rel="noopener noreferrer">Abrir WhatsApp ↗</ButtonLink>
@@ -132,7 +141,7 @@ export default function CheckoutPage() {
         </form>
         <aside className="showcase-card h-fit">
           <h2 className="font-display text-2xl">Seu pedido</h2>
-          <ul className="grid gap-4 mt-5">{items.map((item, index) => <li key={`${item.productId}-${index}`}><strong>{item.quantity} × {item.name}</strong>{item.personalization && <p>Personalização: {item.personalization}</p>}<p>{formatMoney(item.quantity * item.priceCents)}</p></li>)}</ul>
+          <ul className="grid gap-4 mt-5">{items.map((item, index) => <li key={`${item.productId}-${index}`}><strong>{item.quantity} × {item.name}</strong>{item.personalization && <p>Personalização: {item.personalization}</p>}<ConfigurationSummary configuration={item.configuration} /><p>{formatMoney(item.quantity * item.priceCents)}</p></li>)}</ul>
           <p className="mt-5"><strong>Subtotal: {formatMoney(items.reduce((sum, item) => sum + item.priceCents * item.quantity, 0))}</strong></p>
           <a className="text-link mt-3" href="/carrinho">Editar carrinho</a>
         </aside>

@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { CartItem } from "@/types/store";
+import { cartItemKey, parseCart } from "@/domain/catalog";
 
 type CartContextValue = {
   items: CartItem[];
@@ -16,17 +17,6 @@ type CartContextValue = {
 const CartContext = createContext<CartContextValue | null>(null);
 const STORAGE_KEY = "lucke-cart-v1";
 
-function isCartItem(value: unknown): value is CartItem {
-  if (!value || typeof value !== "object") return false;
-  const item = value as Record<string, unknown>;
-  return typeof item.productId === "string" && typeof item.name === "string" &&
-    typeof item.slug === "string" && typeof item.priceCents === "number" &&
-    Number.isSafeInteger(item.priceCents) && item.priceCents >= 0 &&
-    (item.imageUrl === null || typeof item.imageUrl === "string") &&
-    typeof item.personalization === "string" && item.personalization.length <= 200 &&
-    typeof item.quantity === "number" && Number.isInteger(item.quantity) && item.quantity >= 1 && item.quantity <= 99;
-}
-
 export function CartProvider({ children }: { children: React.ReactNode }) {
   const [items, setItems] = useState<CartItem[]>([]);
   const [ready, setReady] = useState(false);
@@ -36,9 +26,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
-        const parsed: unknown = JSON.parse(saved);
-        if (!Array.isArray(parsed) || parsed.length > 50 || !parsed.every(isCartItem)) throw new Error("Carrinho inválido");
-        setItems(parsed);
+        setItems(parseCart(JSON.parse(saved)));
       }
     } catch (cause) {
       console.error("Erro ao recuperar carrinho:", cause);
@@ -61,7 +49,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo<CartContextValue>(() => ({
     items, ready, error,
     add(item) {
-      const index = items.findIndex((entry) => entry.productId === item.productId && entry.personalization === item.personalization);
+      const index = items.findIndex((entry) => cartItemKey(entry) === cartItemKey(item));
       if (index >= 0) {
         const next = [...items];
         const existing = next[index]!;
@@ -69,7 +57,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
           setError("A quantidade máxima por item é 99.");
           return false;
         }
-        next[index] = { ...existing, quantity: existing.quantity + item.quantity };
+        next[index] = { ...item, quantity: existing.quantity + item.quantity };
         persist(next);
       } else if (items.length >= 50) {
         setError("O carrinho comporta até 50 itens diferentes.");

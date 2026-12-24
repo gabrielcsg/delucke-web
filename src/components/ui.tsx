@@ -67,9 +67,10 @@ type ProductCardProps = {
   href: string;
   image?: { src: string; alt: string };
   price?: string;
+  priceContent?: ReactNode;
 };
 
-export function ProductCard({ category, name, description, href, image, price }: ProductCardProps) {
+export function ProductCard({ category, name, description, href, image, price, priceContent }: ProductCardProps) {
   return (
     <article className="product-card">
       <div className="product-card__image">
@@ -79,7 +80,7 @@ export function ProductCard({ category, name, description, href, image, price }:
         <span className="eyebrow">{category}</span>
         <h3>{name}</h3>
         <p>{description}</p>
-        {price && <strong>{price}</strong>}
+        {priceContent ?? (price && <strong>{price}</strong>)}
         <div><a className="text-link" href={href}>Ver detalhes <span aria-hidden="true">↗</span></a></div>
       </div>
     </article>

@@ -213,3 +213,15 @@ test("mapeia apenas mensagens de negócio reconhecidas do banco", () => {
   assert.ok(classifyOrderDatabaseError("P0001", "mensagem inesperada com SQL").name === "OrderPersistenceError");
   assert.ok(classifyOrderDatabaseError("XX000", "credencial").name === "OrderPersistenceError");
 });
+
+test("mapeia indisponibilidade de escolhas para 409 e seleções incompletas para 400", async () => {
+  for (const [message, status] of [
+    ["A arte selecionada não está disponível.", 409],
+    ["Um adicional selecionado não está disponível.", 409],
+    ["Escolha uma arte para o produto.", 400],
+    ["Revise as escolhas dos adicionais.", 400],
+  ] as const) {
+    const response = await postValidOrder(async () => { throw classifyOrderDatabaseError("P0001", message); });
+    assert.equal(response.status, status);
+  }
+});

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { ProductCard } from "@/components/ui";
-import { formatMoney } from "@/domain/checkout";
+import { ProductPrice } from "@/components/product-summary";
 import { getCatalog } from "@/services/catalog";
 
 export const metadata: Metadata = { title: "Produtos", description: "Explore os presentes personalizados da Luckê." };
@@ -30,7 +30,9 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
       {filtered.length === 0 ? <div className="showcase-card"><p>{products.length ? "Nenhum produto encontrado. Tente alterar os filtros." : "O catálogo ainda não possui produtos disponíveis."}</p></div> :
         <div className="product-grid">{filtered.map((product) => {
           const itemCategory = categories.find((entry) => entry.id === product.category_id);
-          return <ProductCard key={product.id} category={itemCategory?.name ?? "Presentes"} name={product.name} description={product.description} href={`/produtos/${product.slug}`} price={formatMoney(product.price_cents)} {...(product.image_url && product.image_alt ? { image: { src: product.image_url, alt: product.image_alt } } : {})} />;
+          return <ProductCard key={product.id} category={itemCategory?.name ?? "Presentes"} name={product.name} description={product.description} href={`/produtos/${product.slug}`}
+            priceContent={<ProductPrice basePriceCents={product.price_cents} priceCents={product.price_cents} compareAtPriceCents={product.compare_at_price_cents} />}
+            {...(product.image_url && product.image_alt ? { image: { src: product.image_url, alt: product.image_alt } } : {})} />;
         })}</div>}
     </main>
   );

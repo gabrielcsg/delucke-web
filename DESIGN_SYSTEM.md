@@ -92,6 +92,14 @@ Implementação em [`src/components/ui.tsx`](./src/components/ui.tsx); exemplos 
 
 `ProductCard` recebe categoria, nome, descrição e destino. `image` é opcional e recebe `{ src, alt }`; sem imagem, mostra um espaço reservado. Use fotos reais e textos alternativos que descrevam o produto e suas características relevantes. Em uma loja real, acrescente preço, disponibilidade e ações conectadas aos dados do produto.
 
+Na loja, `priceContent` permite compor o card com `ProductPrice`, mantendo o preço atual em destaque, a referência riscada e `Badge` semântico de desconto somente quando válido. `price` continua disponível para os exemplos existentes.
+
+### Artes e adicionais
+
+A seleção de arte utiliza radios nativos em cartões; adicionais utilizam checkboxes com grupo, mínimo e máximo descritos por `fieldset` e `legend`. Controles mantêm foco visível e rótulo clicável, sem depender somente de cor. As classes `selection-card` e `art-grid` usam a paleta e os raios existentes e se reorganizam conforme o espaço disponível.
+
+`ConfigurationSummary` apresenta arte, adicionais e composição com o mesmo padrão no carrinho, checkout e confirmação. Os valores do carrinho são estimativas; o pedido confirmado utiliza os snapshots retornados pelo servidor.
+
 ### Navegação
 
 `Navigation` recebe um `label` para identificar a região `<nav>` e uma lista `items` com `href` e `label`. Use links descritivos e ordem de foco coerente. No exemplo, os links se reorganizam em uma linha rolável no celular. Evite menus complexos quando os destinos principais couberem em navegação simples.
